@@ -1,0 +1,5 @@
+/cncsim
+*.exe
+*.test
+/tmp
+.DS_Store

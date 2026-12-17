@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Millwright — CNC G-code verifier</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <strong>Millwright</strong>
+        <span>G-code verification · cutting physics</span>
+      </div>
+    </div>
+    <p id="status" class="status">Loading the verifier…</p>
+  </header>
+  <main>
+    <section class="view" id="view">
+      <canvas id="c"></canvas>
+      <div class="legend" aria-hidden="true">
+        <span><i class="swatch rapid"></i>Rapid</span>
+        <span><i class="swatch cut"></i>Cut</span>
+        <span><i class="swatch hot"></i>Force / collision</span>
+        <span><i class="swatch vise"></i>Fixture</span>
+      </div>
+      <div id="hud" class="hud">Z up · drag to orbit · right-drag to pan</div>
+      <div id="busy" class="busy" hidden>Simulating stock removal…</div>
+    </section>
+    <aside class="side">
+      <section class="setup">
+        <label>Program
+          <select id="sample"></select>
+        </label>
+        <label>Stock
+          <select id="material"></select>
+        </label>
+        <p id="summary" class="summary"></p>
+        <div id="tools" class="tools"></div>
+        <p id="hint" class="hint"></p>
+        <div class="row-actions">
+          <button id="simulate" class="primary" type="button">Simulate</button>
+          <button id="edit" type="button">Edit G-code</button>
+          <button id="wire" type="button">Wireframe</button>
+          <button id="frame" type="button">Frame</button>
+        </div>
+        <textarea id="source" hidden spellcheck="false" aria-label="G-code source"></textarea>
+        <button id="apply" type="button" hidden>Use this program</button>
+      </section>
+      <section class="play">
+        <div class="row-actions">
+          <button id="play" type="button">Play</button>
+          <button id="prev" type="button">Step back</button>
+          <button id="next" type="button">Step</button>
+          <button id="fault" type="button">Next fault</button>
+        </div>
+        <label class="speed">Speed
+          <input id="speed" type="range" min="0.5" max="30" step="0.5" value="8">
+          <span id="speed-label">8×</span>
+        </label>
+        <label class="scrub">Timeline
+          <input id="scrub" type="range" min="0" max="0" value="0" disabled>
+          <span id="scrub-label">Line —</span>
+        </label>
+      </section>
+      <section>
+        <div id="pill" class="pill" aria-live="polite">—</div>
+        <dl id="stats" class="stats"></dl>
+      </section>
+      <section class="charts">
+        <figure>
+          <figcaption>Force N</figcaption>
+          <canvas id="c-force" aria-label="Cutting force"></canvas>
+        </figure>
+        <figure>
+          <figcaption>MRR mm³/s</figcaption>
+          <canvas id="c-mrr" aria-label="Material removal rate"></canvas>
+        </figure>
+        <figure>
+          <figcaption>Power kW</figcaption>
+          <canvas id="c-power" aria-label="Spindle power"></canvas>
+        </figure>
+        <figure>
+          <figcaption>Deflection µm</figcaption>
+          <canvas id="c-defl" aria-label="Tool deflection"></canvas>
+        </figure>
+      </section>
+      <section>
+        <h2>Findings</h2>
+        <div id="alerts" class="alerts"></div>
+      </section>
+      <section>
+        <h2>Program</h2>
+        <div id="gcode" class="gcode"></div>
+      </section>
+      <section class="notes" id="notes"></section>
+    </aside>
+  </main>
+  <script src="js/wasm_exec.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+Millwright
+Copyright 2026 Millwright contributors
+SPDX-License-Identifier: MIT
+
+This project is a clean-room implementation. It does not include source
+from LinuxCNC, CAMotics, or other GPL-licensed CNC software.
+
+Third-party components distributed with this repository:
+
+- Three.js r160.1
+  web/assets/vendor/three.module.min.js
+  Copyright 2010-2023 Three.js Authors
+  SPDX-License-Identifier: MIT
+
+- Go WebAssembly support script
+  web/assets/js/wasm_exec.js
+  Copyright 2018 The Go Authors
+  BSD-3-Clause License
+  https://golang.org/LICENSE
