@@ -12,6 +12,7 @@ import (
 	"cncsim/internal/physics"
 	"cncsim/internal/samples"
 	"cncsim/internal/sim"
+	"cncsim/internal/simcore"
 )
 
 const maxBody = 8 << 20
@@ -52,7 +53,13 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
 	case path == "/api/health" && r.Method == http.MethodGet:
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": "millwright"})
+		engine := simcore.EngineFallback
+		if simcore.Available() {
+			engine = simcore.EngineSimcore
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": true, "name": "millwright", "engine": engine, "simcore": simcore.Available(),
+		})
 	case path == "/api/samples" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, samples.All())
 	case strings.HasPrefix(path, "/api/samples/") && r.Method == http.MethodGet:

@@ -1,5 +1,7 @@
 /cncsim
+/bin/
 *.exe
 *.test
 /tmp
 .DS_Store
+/third_party/simcore/

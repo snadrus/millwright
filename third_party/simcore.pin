@@ -1,0 +1,6 @@
+# Pinned shared Rust physics core for Millwright.
+# Dual-licensed MIT OR Apache-2.0 (zero GPL). Do not bump without re-running
+# make simcore and the integration tests.
+SIMCORE_REPO=https://github.com/snadrus/simcore
+SIMCORE_COMMIT=0050e4a7b88f6fc3db2ab6367e033229cb1f8be9
+SIMCORE_VERSION=0.1.0

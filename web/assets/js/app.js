@@ -331,6 +331,7 @@ function applyResult() {
 function renderStats(report) {
   el.stats.replaceChildren();
   const rows = [
+    ["Engine", report.engine === "simcore" ? "simcore" : "go (fallback)"],
     ["Cycle", clock(report.cycleTimeSec)],
     ["Removed", volume(report.volumeRemovedMM3)],
     ["Max force", report.maxForceN.toFixed(0) + " N"],
