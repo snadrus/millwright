@@ -6,60 +6,80 @@
 //
 //	dF = kc1.1 * h^(1-mc) * dz + Ke * dz
 //
-// Coefficients are nominal carbide-tool values in published ranges for
-// verification, not a certified material card. Power and torque use the
-// revolution-averaged tangential force. Deflection and overload use a bounded
-// peak-to-average estimate so a light finish pass is not judged by its
-// time-averaged force alone.
+// Coefficients are nominal carbide-tool values for verification, not a
+// certified material card. When snadrus/simcore is available the registry
+// cards replace elastic modulus, yield, density, and cutting coefficients.
 package physics
 
 import (
 	"math"
 	"strings"
+
+	"cncsim/internal/simcore"
 )
 
 // Material is one stock alloy.
 type Material struct {
-	ID   string  `json:"id"`
-	Name string  `json:"name"`
-	Ktc  float64 `json:"ktc"` // N/mm^2, tangential specific force at h = 1 mm
-	Krc  float64 `json:"krc"`
-	Kac  float64 `json:"kac"`
-	Kte  float64 `json:"kte"` // N/mm edge force
-	Kre  float64 `json:"kre"`
-	Kae  float64 `json:"kae"`
-	Mc   float64 `json:"mc"` // Kienzle exponent; 0 reduces to a linear chip load
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Ktc           float64 `json:"ktc"` // N/mm^2, tangential specific force at h = 1 mm
+	Krc           float64 `json:"krc"`
+	Kac           float64 `json:"kac"`
+	Kte           float64 `json:"kte"` // N/mm edge force
+	Kre           float64 `json:"kre"`
+	Kae           float64 `json:"kae"`
+	Mc            float64 `json:"mc"` // Kienzle exponent; 0 reduces to a linear chip load
+	YoungsMPa     float64 `json:"youngsMPa,omitempty"`
+	YieldMPa      float64 `json:"yieldMPa,omitempty"`
+	DensityGCm3   float64 `json:"densityGCm3,omitempty"`
+	PoissonsRatio float64 `json:"poissonsRatio,omitempty"`
+	SimcoreID     string  `json:"simcoreId,omitempty"`
+	Source        string  `json:"source,omitempty"`
 }
 
-// Library is the built-in stock list.
+// Library is the built-in stock list (Go fallback; used by WASM and when
+// simcore is not installed). Values match the pre-simcore Millwright cards
+// plus 7075-T6 / 4140 so the public alloy list stays complete offline.
 func Library() []Material {
 	return []Material{
-		{ID: "6061-T6", Name: "6061-T6 Aluminum", Ktc: 796, Krc: 168, Kac: 222, Kte: 27.7, Kre: 30.8, Kae: 1.4, Mc: 0.22},
-		{ID: "1018", Name: "1018 Steel", Ktc: 1870, Krc: 720, Kac: 510, Kte: 40, Kre: 48, Kae: 6, Mc: 0.18},
-		{ID: "304", Name: "304 Stainless", Ktc: 2170, Krc: 950, Kac: 680, Kte: 55, Kre: 62, Kae: 8, Mc: 0.20},
-		{ID: "Ti-6Al-4V", Name: "Ti-6Al-4V", Ktc: 1960, Krc: 1040, Kac: 590, Kte: 45, Kre: 70, Kae: 7, Mc: 0.15},
+		{ID: "6061-T6", Name: "6061-T6 Aluminum", Ktc: 796, Krc: 168, Kac: 222, Kte: 27.7, Kre: 30.8, Kae: 1.4, Mc: 0.22, YoungsMPa: 68900, YieldMPa: 276, DensityGCm3: 2.7, PoissonsRatio: 0.33, SimcoreID: "al_6061_t6"},
+		{ID: "7075-T6", Name: "7075-T6 Aluminum", Ktc: 820, Krc: 220, Kac: 180, Kte: 30, Kre: 34, Kae: 2, Mc: 0.22, YoungsMPa: 71700, YieldMPa: 503, DensityGCm3: 2.81, PoissonsRatio: 0.33, SimcoreID: "al_7075_t6"},
+		{ID: "1018", Name: "1018 Steel", Ktc: 1870, Krc: 720, Kac: 510, Kte: 40, Kre: 48, Kae: 6, Mc: 0.18, YoungsMPa: 205000, YieldMPa: 370, DensityGCm3: 7.87, PoissonsRatio: 0.29, SimcoreID: "steel_1018"},
+		{ID: "4140", Name: "4140 Alloy Steel", Ktc: 2100, Krc: 900, Kac: 620, Kte: 48, Kre: 55, Kae: 7, Mc: 0.20, YoungsMPa: 205000, YieldMPa: 415, DensityGCm3: 7.85, PoissonsRatio: 0.29, SimcoreID: "steel_4140"},
+		{ID: "304", Name: "304 Stainless", Ktc: 2170, Krc: 950, Kac: 680, Kte: 55, Kre: 62, Kae: 8, Mc: 0.20, YoungsMPa: 193000, YieldMPa: 215, DensityGCm3: 8.0, PoissonsRatio: 0.29, SimcoreID: "ss_304"},
+		{ID: "Ti-6Al-4V", Name: "Ti-6Al-4V", Ktc: 1960, Krc: 1040, Kac: 590, Kte: 45, Kre: 70, Kae: 7, Mc: 0.15, YoungsMPa: 113800, YieldMPa: 880, DensityGCm3: 4.43, PoissonsRatio: 0.342, SimcoreID: "ti_6al_4v"},
 	}
 }
 
-// Lookup finds a material by id or a short alias. Unknown ids return 6061-T6.
+// Lookup finds a material by Millwright id, short alias, or simcore id.
+// Unknown ids return 6061-T6.
 func Lookup(id string) Material {
 	key := strings.ToLower(strings.TrimSpace(id))
 	aliases := map[string]string{
-		"":          "6061-T6",
-		"al":        "6061-T6",
-		"aluminum":  "6061-T6",
-		"aluminium": "6061-T6",
-		"6061":      "6061-T6",
-		"6061-t6":   "6061-T6",
-		"steel":     "1018",
-		"1018":      "1018",
-		"304":       "304",
-		"304ss":     "304",
-		"stainless": "304",
-		"ti":        "Ti-6Al-4V",
-		"ti6al4v":   "Ti-6Al-4V",
-		"ti-6al-4v": "Ti-6Al-4V",
-		"titanium":  "Ti-6Al-4V",
+		"":           "6061-T6",
+		"al":         "6061-T6",
+		"aluminum":   "6061-T6",
+		"aluminium":  "6061-T6",
+		"6061":       "6061-T6",
+		"6061-t6":    "6061-T6",
+		"al_6061_t6": "6061-T6",
+		"7075":       "7075-T6",
+		"7075-t6":    "7075-T6",
+		"al_7075_t6": "7075-T6",
+		"steel":      "1018",
+		"1018":       "1018",
+		"steel_1018": "1018",
+		"4140":       "4140",
+		"steel_4140": "4140",
+		"304":        "304",
+		"304ss":      "304",
+		"stainless":  "304",
+		"ss_304":     "304",
+		"ti":         "Ti-6Al-4V",
+		"ti6al4v":    "Ti-6Al-4V",
+		"ti-6al-4v":  "Ti-6Al-4V",
+		"ti_6al_4v":  "Ti-6Al-4V",
+		"titanium":   "Ti-6Al-4V",
 	}
 	if canon, ok := aliases[key]; ok {
 		key = strings.ToLower(canon)
@@ -70,6 +90,55 @@ func Lookup(id string) Material {
 		}
 	}
 	return Library()[0]
+}
+
+// EnrichFromSimcore overwrites elastic and cutting properties from a simcore card.
+// Display ID / name stay on the Millwright side. Edge forces are cleared because
+// simcore's Altintas cards omit them.
+func EnrichFromSimcore(base Material, card simcore.Card) Material {
+	base.SimcoreID = card.ID
+	base.YoungsMPa = card.YoungsModulusMPa
+	base.YieldMPa = card.YieldStrengthMPa
+	base.DensityGCm3 = card.DensityGCm3
+	base.PoissonsRatio = card.PoissonsRatio
+	base.Source = card.Source
+	if card.Name != "" {
+		base.Name = card.Name
+	}
+	if cut := card.CNCCutting; cut != nil {
+		base.Ktc = cut.KtCMPa
+		base.Krc = cut.KrCMPa
+		base.Kac = cut.KaCMPa
+		base.Mc = cut.Mc
+		base.Kte = 0
+		base.Kre = 0
+		base.Kae = 0
+	}
+	if disp := simcore.DisplayID(card.ID); disp != "" {
+		base.ID = disp
+	}
+	return base
+}
+
+// ResolveMaterial looks up the local card and, when a simcore client is live,
+// replaces properties from the shared registry.
+func ResolveMaterial(id string, client *simcore.Client) Material {
+	mat := Lookup(id)
+	if client == nil {
+		return mat
+	}
+	sid := mat.SimcoreID
+	if sid == "" {
+		sid = simcore.CanonicalSimcoreID(id)
+	}
+	if sid == "" {
+		return mat
+	}
+	card, err := client.Material(sid)
+	if err != nil {
+		return mat
+	}
+	return EnrichFromSimcore(mat, card)
 }
 
 // Forces is the cutting load for one block.

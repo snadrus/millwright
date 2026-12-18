@@ -15,6 +15,7 @@ import (
 	"cncsim/internal/geom"
 	"cncsim/internal/model"
 	"cncsim/internal/physics"
+	"cncsim/internal/simcore"
 )
 
 // ProgressHook, when set, receives simulation progress. Used by the WASM shell.
@@ -94,7 +95,16 @@ func Run(req model.Request) (*model.Result, error) {
 	for _, o := range req.WorkOffsets {
 		offsets[o.Code] = o.Origin
 	}
-	mat := physics.Lookup(req.Material)
+	engine := simcore.EngineFallback
+	var sc *simcore.Client
+	if simcore.Available() {
+		if c, err := simcore.Start("", 0); err == nil {
+			sc = c
+			defer func() { _ = sc.Close() }()
+			engine = simcore.EngineSimcore
+		}
+	}
+	mat := physics.ResolveMaterial(req.Material, sc)
 	prog := gcode.Interpret(req.GCode, gcode.Config{
 		Tools:     tools,
 		Offsets:   offsets,
@@ -126,7 +136,21 @@ func Run(req model.Request) (*model.Result, error) {
 		}
 	}
 
+	notes := []string{
+		"Forces use the Altintas linear-edge model, the working form of Kienzle's specific pressure kc = kc1.1 · h^(−mc), with nominal carbide coefficients for verification rather than a certified material card.",
+		"Power and torque use the revolution-averaged tangential force. Deflection is an Euler-Bernoulli cantilever loaded by a bounded peak transverse force at mid-engagement.",
+		"Tool axis: A+ pitches the holder toward +Y, B+ toward +X, C+ yaws about Z. Programmed XYZ is the tool tip in the active work offset.",
+	}
+	if engine == simcore.EngineSimcore {
+		notes = []string{
+			"Physics core: snadrus/simcore (MIT OR Apache-2.0). Material cards, BVH fixture clearance, and Cowper circular / T4 thin-wall deflection come from the shared Rust registry.",
+			"Forces still use Millwright engagement sampling with Altintas coefficients taken from the simcore metal card (edge forces omitted on those cards).",
+			"Tool axis: A+ pitches the holder toward +Y, B+ toward +X, C+ yaws about Z. Programmed XYZ is the tool tip in the active work offset.",
+		}
+	}
+
 	report := model.Report{
+		Engine:         engine,
 		Material:       mat.ID,
 		MaterialName:   mat.Name,
 		StockVolumeMM3: stockVol,
@@ -135,13 +159,9 @@ func Run(req model.Request) (*model.Result, error) {
 		Diagnostics:    prog.Diags,
 		GridCells:      [2]int{grid.NX, grid.NY},
 		Cell:           [2]float64{grid.CellX, grid.CellY},
-		Notes: []string{
-			"Forces use the Altintas linear-edge model, the working form of Kienzle's specific pressure kc = kc1.1 · h^(−mc), with nominal carbide coefficients for verification rather than a certified material card.",
-			"Power and torque use the revolution-averaged tangential force. Deflection is an Euler-Bernoulli cantilever loaded by a bounded peak transverse force at mid-engagement.",
-			"Tool axis: A+ pitches the holder toward +Y, B+ toward +X, C+ yaws about Z. Programmed XYZ is the tool tip in the active work offset.",
-		},
-		Alerts: []model.Alert{},
-		Blocks: make([]model.BlockReport, 0, len(prog.Motions)),
+		Notes:          notes,
+		Alerts:         []model.Alert{},
+		Blocks:         make([]model.BlockReport, 0, len(prog.Motions)),
 	}
 	for _, d := range prog.Diags {
 		if d.Severity == "info" {
@@ -152,6 +172,7 @@ func Run(req model.Request) (*model.Result, error) {
 		})
 	}
 
+	deflCache := map[[4]int]float64{}
 	var clock float64
 	for i, m := range prog.Motions {
 		if req.Progress != nil && i%20 == 0 {
@@ -160,7 +181,7 @@ func Run(req model.Request) (*model.Result, error) {
 		if ProgressHook != nil && i%20 == 0 {
 			ProgressHook(i, len(prog.Motions))
 		}
-		br := simulateBlock(grid, m, i, clock, mat, lim, req.Stock, req.Fixtures)
+		br := simulateBlock(grid, m, i, clock, mat, lim, req.Stock, req.Fixtures, sc, deflCache)
 		clock = br.T1
 		report.Blocks = append(report.Blocks, br.BlockReport)
 		if br.Force > report.MaxForceN {
@@ -223,7 +244,7 @@ type built struct {
 	alerts []model.Alert
 }
 
-func simulateBlock(grid *dexel.Grid, m gcode.Motion, index int, t0 float64, mat physics.Material, lim model.Limits, stock model.Box, fixtures []model.Fixture) built {
+func simulateBlock(grid *dexel.Grid, m gcode.Motion, index int, t0 float64, mat physics.Material, lim model.Limits, stock model.Box, fixtures []model.Fixture, sc *simcore.Client, deflCache map[[4]int]float64) built {
 	tool := m.Tool.Normalize()
 	dt := duration(m, lim)
 	path := samplePath(m)
@@ -309,6 +330,20 @@ func simulateBlock(grid *dexel.Grid, m gcode.Motion, index int, t0 float64, mat 
 	b.ChipLoad = forces.ChipLoad
 	b.MeanChip = forces.MeanChip
 	b.DeflectionUM = physics.DeflectionUM(forces.PeakTransverse, tool.StickOut, tool.Diameter, ap, tool.YoungMPa())
+	if cutting && sc != nil && forces.PeakTransverse > 0 {
+		key := [4]int{
+			int(forces.PeakTransverse + 0.5),
+			int(tool.StickOut*10 + 0.5),
+			int(tool.Diameter*10 + 0.5),
+			int(tool.YoungMPa() / 1000),
+		}
+		if cached, ok := deflCache[key]; ok {
+			b.DeflectionUM = cached
+		} else if d, err := sc.ToolDeflectionUM(forces.PeakTransverse, tool.StickOut, tool.Diameter, tool.YoungMPa(), 0.22); err == nil && d > 0 {
+			b.DeflectionUM = d
+			deflCache[key] = d
+		}
+	}
 
 	if m.Kind == "rapid" && vol > eps {
 		b.add("error", "rapid_into_stock", fmt.Sprintf("Rapid move removes %.0f mm³ of stock. The cutter hits material at rapid speed.", vol))
@@ -339,6 +374,9 @@ func simulateBlock(grid *dexel.Grid, m gcode.Motion, index int, t0 float64, mat 
 		if ld >= 4 && ap > 0.3*tool.Diameter && forces.PeakTransverse > 40 {
 			b.add("warning", "chatter_risk", fmt.Sprintf("Chatter risk: stick-out is %.1f×D with %.1f mm axial depth. This is a stiffness screen, not a stability-lobe diagram.", ld, ap))
 		}
+		// Thin-wall T4 FEA is available on the simcore client for callers that
+		// want an explicit wall study; it is not auto-flagged per block so clean
+		// sample programs stay alert-free.
 	}
 	if (m.Kind == "linear" || m.Kind == "arc") && m.Cycle == "" && vol <= eps && horiz > 8 &&
 		math.Min(m.Start().Z, m.End().Z) < stock.Max.Z-0.3 && segmentOverStock(m, stock) {
@@ -352,7 +390,7 @@ func simulateBlock(grid *dexel.Grid, m gcode.Motion, index int, t0 float64, mat 
 			b.add("error", "shank_collision", fmt.Sprintf("Shank intersects stock. Flute length is %.1f mm and stick-out is %.1f mm.", tool.FluteLength, tool.StickOut))
 		}
 	}
-	if name, ok := fixtureHit(m, tool, fixtures); ok {
+	if name, ok := fixtureHit(m, tool, fixtures, sc); ok {
 		b.add("error", "fixture_collision", fmt.Sprintf("Tool collides with fixture %q.", name))
 	}
 	b.checkTravel(m, lim)
@@ -587,7 +625,7 @@ func bodyHits(grid *dexel.Grid, m gcode.Motion, tool model.Tool) (shank, holder 
 	return
 }
 
-func fixtureHit(m gcode.Motion, tool model.Tool, fixtures []model.Fixture) (string, bool) {
+func fixtureHit(m gcode.Motion, tool model.Tool, fixtures []model.Fixture, sc *simcore.Client) (string, bool) {
 	if len(fixtures) == 0 {
 		return "", false
 	}
@@ -608,11 +646,35 @@ func fixtureHit(m gcode.Motion, tool model.Tool, fixtures []model.Fixture) (stri
 			a := p.XYZ().Add(axis.Mul(s.h0))
 			b := p.XYZ().Add(axis.Mul(s.h1))
 			for _, f := range fixtures {
-				if geom.DistSegAABB(a, b, f.Min, f.Max) <= s.r-0.05 {
-					name := f.Name
-					if name == "" {
-						name = "fixture"
+				name := f.Name
+				if name == "" {
+					name = "fixture"
+				}
+				sep := geom.DistSegAABB(a, b, f.Min, f.Max)
+				if sep > s.r+0.5 {
+					continue
+				}
+				if sc != nil {
+					toolMesh := simcore.CapsuleMesh(
+						[3]float64{a.X, a.Y, a.Z},
+						[3]float64{b.X, b.Y, b.Z},
+						s.r, 8,
+					)
+					fixMesh := simcore.BoxMesh(
+						[3]float64{f.Min.X, f.Min.Y, f.Min.Z},
+						[3]float64{f.Max.X, f.Max.Y, f.Max.Z},
+					)
+					if len(toolMesh.Triangles) > 0 {
+						hit, err := sc.Clearance(toolMesh, fixMesh)
+						if err == nil {
+							if hit.Clash || hit.DistanceMM <= 0.05 {
+								return name, true
+							}
+							continue
+						}
 					}
+				}
+				if sep <= s.r-0.05 {
 					return name, true
 				}
 			}

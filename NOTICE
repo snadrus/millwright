@@ -5,6 +5,14 @@ SPDX-License-Identifier: MIT
 This project is a clean-room implementation. It does not include source
 from LinuxCNC, CAMotics, or other GPL-licensed CNC software.
 
+Optional runtime dependency (not vendored; built from a pinned commit):
+
+- snadrus/simcore
+  https://github.com/snadrus/simcore
+  Dual-licensed MIT OR Apache-2.0 (zero GPL / LGPL)
+  Shared Rust physics core also used by SolidExpress.
+  See third_party/simcore.pin for the exact commit.
+
 Third-party components distributed with this repository:
 
 - Three.js r160.1

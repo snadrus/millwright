@@ -14,8 +14,12 @@ func TestVerifySamples(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("bracket exit %d\n%s\n%s", code, out.String(), err.String())
 	}
-	if !strings.Contains(out.String(), `"ok": true`) {
-		t.Fatal(out.String())
+	body := out.String()
+	if !strings.Contains(body, `"ok": true`) {
+		t.Fatal(body)
+	}
+	if !strings.Contains(body, `"engine"`) {
+		t.Fatal("missing engine field:", body)
 	}
 	out.Reset()
 	err.Reset()
@@ -23,7 +27,7 @@ func TestVerifySamples(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("crash exit %d, want 1", code)
 	}
-	body := out.String()
+	body = out.String()
 	for _, kind := range []string{"rapid_into_stock", "fixture_collision", "excessive_deflection", `"maxForceN"`, `"maxDeflectionUM"`, `"cycleTimeSec"`} {
 		if !strings.Contains(body, kind) {
 			t.Fatalf("crash report missing %s", kind)

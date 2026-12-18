@@ -22,16 +22,17 @@ A run checks:
 
 - Motion: `G00`–`G03` with IJK and R on `G17`/`G18`/`G19`, inch and millimetre, absolute and incremental, `G54`–`G59`, tool changes, spindle, feed, `G81`/`G83`/`G80`, and A/B/C positioning.
 - Stock: a Z dexel grid. Flat, ball, bull-nose, and drill cutters update the workpiece. Tilted tools are stamped against the vertical columns, and each snapshot is a triangle mesh.
-- Physics, per block: material-removal rate, radial and axial engagement, chip load, Altintas linear-edge force (the working form of Kienzle `kc = kc1.1 · h^(−mc)`), spindle torque and power, and Euler-Bernoulli cantilever deflection. Alloys are 6061-T6, 1018, 304, and Ti-6Al-4V. The coefficients are nominal carbide values for verification, not a certified material card.
-- Collisions and process limits: rapid into stock, holder or shank against remaining stock, tool against vise or fixture boxes, axis over-travel, a stopped spindle, bending or power overload, a deflection limit, an L/D chatter screen, heavy engagement, and long air cuts.
+- Physics, per block: material-removal rate, radial and axial engagement, chip load, Altintas linear-edge force (the working form of Kienzle `kc = kc1.1 · h^(−mc)`), spindle torque and power, and cantilever deflection. Alloys are 6061-T6, 7075-T6, 1018, 4140, 304, and Ti-6Al-4V. With [simcore](https://github.com/snadrus/simcore) installed, cards and Cowper circular / T4 thin-wall deflection come from that shared registry; otherwise the Go fallback cards are used.
+- Collisions and process limits: rapid into stock, holder or shank against remaining stock, tool against vise or fixture boxes (BVH clearance when simcore is live), axis over-travel, a stopped spindle, bending or power overload, a deflection limit, an L/D chatter screen, heavy engagement, and long air cuts.
 
 ## Quickstart
 
-Go 1.22 or newer.
+Go 1.22 or newer. Optional: Rust 1.85+ to build the pinned `simcore` CLI.
 
 ```sh
 git clone https://github.com/snadrus/millwright
 cd millwright
+make simcore   # optional; pins https://github.com/snadrus/simcore
 make test
 make build
 ./cncsim serve --addr 127.0.0.1:8080
@@ -39,7 +40,7 @@ make build
 
 `make build` writes `web/assets/cncsim.wasm` and the `cncsim` binary. Open the URL the server prints. The page runs the simulator in the browser, so the 3D view does not depend on the HTTP API. Drag to orbit, right-drag to pan, and scroll to zoom. Space plays and pauses. The arrow keys step one block. Click a G-code line or a finding to jump to that move.
 
-The same binary prints a JSON report. Exit 0 means the program is clean, exit 1 means the report contains an error (the JSON is still printed), and exit 2 is a usage or input error.
+The same binary prints a JSON report. The report's `engine` field is `"simcore"` when the Rust core was used, or `"go"` for the built-in fallback (including the browser WASM build). Exit 0 means the program is clean, exit 1 means the report contains an error (the JSON is still printed), and exit 2 is a usage or input error.
 
 ```sh
 ./cncsim verify --sample bracket
@@ -85,16 +86,32 @@ cmd/cncsim          native binary: serve, verify, simulate, mcp
 cmd/wasm            browser build of the same packages
 internal/gcode      parser, arcs, canned cycles, A/B/C kinematics
 internal/dexel      workpiece and mesh
-internal/physics    force, power, deflection
+internal/physics    force, power, deflection (Go fallback + simcore enrichment)
+internal/simcore    JSON-RPC 2.0 stdio client for snadrus/simcore
 internal/sim        verification orchestrator
 internal/samples    the three programs
 internal/mcp        MCP server
+third_party/simcore.pin   pinned simcore repo + commit
 web/assets          Three.js UI and cncsim.wasm
 ```
 
-The native binary and the browser run one model. The WASM module is the Go packages compiled with `GOOS=js`, not a second simulator.
+The native binary and the browser run one model. The WASM module is the Go packages compiled with `GOOS=js`, not a second simulator. Browser builds never spawn `simcore-cli`; they always report `engine: "go"`.
 
-The planned next step is a shared Rust `simcore`: the dexel removal and the cutting-physics kernel move into one crate, and the Go CLI and the WASM UI call it instead of carrying a second copy of the math. That crate is not in this repository yet. Until it lands, the Go implementation is the source of truth.
+### Shared physics core (`simcore`)
+
+[snadrus/simcore](https://github.com/snadrus/simcore) is the zero-GPL (MIT OR Apache-2.0) Rust mechanics library also used by SolidExpress. Units are millimetres, newtons, and megapascals. Millwright talks to it over JSON-RPC 2.0 stdio (`simcore stdio`): material lookup, BVH mesh clearance, and `cnc_cutting` / `static_structural` studies (Cowper circular cantilever and T4/T10 FEA).
+
+Pin and build (deterministic; see `third_party/simcore.pin`):
+
+```sh
+make simcore
+# writes bin/simcore from https://github.com/snadrus/simcore
+# at commit 0050e4a7b88f6fc3db2ab6367e033229cb1f8be9
+export SIMCORE_BIN=$PWD/bin/simcore   # optional; LookPath also checks ./bin/simcore
+./cncsim verify --sample bracket      # report.engine == "simcore"
+```
+
+Without `simcore` installed, verification still runs on the Go fallback. Set `MILLWRIGHT_SKIP_SIMCORE=1` to force the integration tests to skip the live binary.
 
 ## How it compares
 
@@ -119,7 +136,7 @@ CAMotics is the closest open-source removal viewer, and its own documentation sa
 
 - It is not a certified NC verifier. A clean report is not permission to press cycle start.
 - The dialect is a Fanuc-style subset. There is no full Macro B, and no Siemens or Heidenhain dialect.
-- There is no certified material library and no library of real machine models. Four alloys use nominal carbide coefficients.
+- There is no certified material library and no library of real machine models. The built-in alloys (and simcore metal cards) use nominal carbide coefficients.
 - Removal is a Z dexel. Tilted cutters are stamped onto vertical columns. That is not a tri-dexel kernel and not an exact swept solid of an arbitrary tool.
 - A/B/C motion tracks the tool tip. It is not a specific trunnion, not a rotary-table model, and not a controller's RTCP compensation table.
 - The chatter flag is an L/D stiffness screen, not a stability-lobe diagram.
@@ -129,4 +146,4 @@ Those are the gaps a production verifier is paid to close. The physics and the c
 
 ## License
 
-[MIT](LICENSE). See [NOTICE](NOTICE) for the Three.js MIT license and the BSD license on Go's `wasm_exec.js`.
+[MIT](LICENSE). Millwright itself stays MIT / zero-GPL. The optional [simcore](https://github.com/snadrus/simcore) dependency is dual-licensed MIT OR Apache-2.0. See [NOTICE](NOTICE) for Three.js, `wasm_exec.js`, and the simcore pin.

@@ -219,6 +219,7 @@ type Frame struct {
 // Report is the verification result an engineer or agent reads.
 type Report struct {
 	OK               bool          `json:"ok"`
+	Engine           string        `json:"engine"` // "simcore" when the Rust core was live, else "go"
 	Material         string        `json:"material"`
 	MaterialName     string        `json:"materialName"`
 	CycleTimeSec     float64       `json:"cycleTimeSec"`

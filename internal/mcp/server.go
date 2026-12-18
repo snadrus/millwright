@@ -117,7 +117,7 @@ func toolDefs() []map[string]any {
 			"inputSchema": obj(map[string]any{
 				"sampleId": map[string]any{"type": "string"},
 				"gcode":    map[string]any{"type": "string"},
-				"material": map[string]any{"type": "string", "description": "6061-T6, 1018, 304, or Ti-6Al-4V"},
+				"material": map[string]any{"type": "string", "description": "6061-T6, 7075-T6, 1018, 4140, 304, or Ti-6Al-4V"},
 				"frames":   map[string]any{"type": "integer", "minimum": 0, "maximum": 16, "description": "Stock mesh snapshots. Default 0."},
 			}),
 		},
